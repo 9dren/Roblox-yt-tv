@@ -1,10 +1,14 @@
-FROM node:18-slim
-RUN apt-get update && apt-get install -y ffmpeg python3 curl && \
-    curl -L https://github.com -o /usr/local/bin/yt-dlp && \
-    chmod a+rx /usr/local/bin/yt-dlp
+FROM node:24-bookworm-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-pip ffmpeg ca-certificates \
+    && pip3 install --break-system-packages --no-cache-dir "yt-dlp[default]" \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm install --omit=dev
 COPY . .
+
 EXPOSE 3000
 CMD ["node", "server.js"]
