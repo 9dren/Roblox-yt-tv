@@ -1,3 +1,4 @@
+
 const express = require('express');
 const { spawn } = require('child_process');
 const ffmpeg = require('fluent-ffmpeg');
@@ -21,12 +22,14 @@ app.get('/', (_req, res) => {
 
 app.get('/play', (req, res) => {
     const query = String(req.query.q || '').trim();
+
     if (!query) return res.status(400).send('Missing query');
-    if (query.length > 500) return res.status(400).send('Search query is too long');
-    if (isProcessing) return res.status(429).send('Busy loading another video');
+    if (query.length > 500) return res.status(400).send('Search too long');
+    if (isProcessing) return res.status(429).send('Busy');
 
     isProcessing = true;
     currentFrames = [];
+
     let finished = false;
     const finish = () => {
         if (!finished) {
@@ -46,15 +49,20 @@ app.get('/play', (req, res) => {
         fs.rmSync(videoFile, { force: true });
     } catch (error) {
         finish();
-        return res.status(500).send('Could not prepare video storage');
+        return res.status(500).send('Storage error');
     }
 
-    const target = /^https?:\/\//i.test(query) ? query : `ytsearch1:${query}`;
+    const target = /^https?:\/\//i.test(query)
+        ? query
+        : `ytsearch1:${query}`;
+
     const args = [
         '--no-playlist',
         '--no-warnings',
         '--no-progress',
         '--js-runtimes', 'node',
+        '--extractor-args',
+        'youtubepot-bgutilscript:server_home=/opt/bgutil-ytdlp-pot-provider/server',
         '--match-filter', `duration <= ${MAX_DURATION}`,
         '-f', 'best[height<=240][ext=mp4]/best[height<=240]',
         '--merge-output-format', 'mp4',
@@ -62,11 +70,17 @@ app.get('/play', (req, res) => {
         target
     ];
 
-    const downloader = spawn('yt-dlp', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const downloader = spawn('yt-dlp', args, {
+        stdio: ['ignore', 'ignore', 'pipe']
+    });
+
     let errorLog = '';
+
     downloader.stderr.on('data', chunk => {
         errorLog += chunk.toString();
-        if (errorLog.length > 12000) errorLog = errorLog.slice(-12000);
+        if (errorLog.length > 12000) {
+            errorLog = errorLog.slice(-12000);
+        }
     });
 
     const timeout = setTimeout(() => downloader.kill('SIGKILL'), 120000);
@@ -74,8 +88,8 @@ app.get('/play', (req, res) => {
     downloader.on('error', error => {
         clearTimeout(timeout);
         finish();
-        console.error('yt-dlp launch failed:', error);
-        if (!res.headersSent) res.status(500).send('Downloader could not start');
+        console.error('Downloader error:', error);
+        if (!res.headersSent) res.status(500).send('Downloader failed');
     });
 
     downloader.on('close', code => {
@@ -86,7 +100,9 @@ app.get('/play', (req, res) => {
             finish();
             console.error('yt-dlp failed:', errorLog);
             if (!res.headersSent) {
-                res.status(502).send('Could not retrieve that video. Try another search or URL.');
+                res.status(502).send(
+                    'Could not retrieve video. Check Render logs.'
+                );
             }
             return;
         }
@@ -111,8 +127,9 @@ app.get('/play', (req, res) => {
                     );
 
                     finish();
+
                     if (!currentFrames.length) {
-                        return res.status(502).send('No frames were generated');
+                        return res.status(502).send('No frames generated');
                     }
 
                     res.json({
@@ -122,13 +139,17 @@ app.get('/play', (req, res) => {
                     });
                 } catch (error) {
                     finish();
-                    if (!res.headersSent) res.status(500).send('Could not read generated frames');
+                    if (!res.headersSent) {
+                        res.status(500).send('Frame reading failed');
+                    }
                 }
             })
             .on('error', error => {
                 finish();
-                console.error('FFmpeg failed:', error);
-                if (!res.headersSent) res.status(500).send('Video conversion failed');
+                console.error('FFmpeg error:', error);
+                if (!res.headersSent) {
+                    res.status(500).send('Video conversion failed');
+                }
             })
             .run();
     });
@@ -136,12 +157,16 @@ app.get('/play', (req, res) => {
 
 app.get('/frame/:index', (req, res) => {
     const index = Number.parseInt(req.params.index, 10);
+
     if (!Number.isInteger(index) || index < 0 || !currentFrames[index]) {
         return res.status(404).send('No frame');
     }
-    res.type('text/plain').send(currentFrames[index].toString('base64'));
+
+    res.type('text/plain').send(
+        currentFrames[index].toString('base64')
+    );
 });
 
 app.listen(PORT, () => {
-    console.log(`YouTube-to-Roblox bridge running on port ${PORT}`);
+    console.log(`YouTube TV Bridge running on port ${PORT}`);
 });
